@@ -64,7 +64,10 @@ void outputs_init(void)
     gpio_put(PIN_MAG_EN, 0);
     gpio_set_dir(PIN_MAG_EN, GPIO_OUT);
     gpio_set_input_enabled(PIN_MAG_EN, false);
-    gpio_disable_pulls(PIN_MAG_EN);                 // 10k pull-down on the board
+    gpio_disable_pulls(PIN_MAG_EN);                 // strong pull-down on the board
+    // MAG_EN drives 18 UCC27524 EN pins (each pulled up to 12 V through
+    // 200 kOhm) against a low-value pull-down (spec 12.3): full drive.
+    gpio_set_drive_strength(PIN_MAG_EN, GPIO_DRIVE_STRENGTH_12MA);
 
     // Every magnet pin: forced low by the override before it is connected
     // to PWM or PIO, so it cannot glitch high while being set up.

@@ -13,7 +13,7 @@ numbering must also be reflected in motorTester's driver and documentation.
 Section 12 holds the board-specific firmware requirements from the v0
 design review (2026-12-02).
 
-Status: draft, revision 3, 2026-12-02. Implemented by `firmware/`
+Status: draft, revision 4, 2026-12-02. Implemented by `firmware/`
 (version 0.1.0, not yet tested on hardware).
 
 ---
@@ -291,7 +291,8 @@ off.
 **At power-on and after any reset**, every output must be 0 before USB
 starts, and the state is `OFF`. The PWM pins and the gate-driver enable
 (`MAG_EN`, section 12.3) must not float or glitch high during start-up. The
-board has a 10 kΩ pull-down on each gate-driver input and on `MAG_EN`. The
+board has a 4.7 kΩ pull-down on each gate-driver input and a strong
+pull-down (about 470 Ω, section 12.3) on `MAG_EN`. The
 firmware must keep `MAG_EN` low until the state is `ON`.
 
 ## 6. States
@@ -579,8 +580,17 @@ copy magnet 10 and magnet 18 copy magnet 9. So:
 
 ### 12.3 Gate-driver enable (`MAG_EN`)
 
-All UCC27524 EN pins are tied to one GPIO, `MAG_EN`, with a 10 kΩ
-pull-down.
+All 18 UCC27524 EN pins (ENA and ENB on each of the 9 drivers) are tied to
+one GPIO, `MAG_EN`, with a pull-down to GND.
+
+Each EN pin has an internal 200 kΩ pull-up to the driver's 12 V supply, so 18
+in parallel act as about 11 kΩ to 12 V. The pull-down must hold the net below
+the 0.8 V minimum enable-low threshold while the Pico is not driving it, so it
+must be about 470 Ω. A value of 4.7 kΩ would leave the net at about 3.6 V,
+with the drivers enabled.
+- When `MAG_EN` drives high, the GPIO sources about 6 mA into the pull-down.
+  The firmware therefore sets its drive strength to 12 mA, which keeps it
+  well above the 2.3 V maximum enable-high threshold.
 
 | Signal | GPIO | Pico pin |
 |---|---|---|
@@ -628,3 +638,4 @@ pull-down.
 | 1 | 2026-12-01 | Draft written in motorTester (`docs/magnet_controller_protocol.md`, branch `control-software`, 6d53ccd). |
 | 2 | 2026-12-02 | Copied into HFMC as the master firmware spec. Added: magnets 17 and 18 on PIO (12.2); `OVERVOLT` fault, bit 5 (0x20), trip above 80.0 V averaged over 0.5 ms, clear at or below 75.0 V (sections 7, 8, 9); `MAG_EN` gate-driver enable (5, 6, 12.3); pin map, PWM frequency, full-on and phase-stagger requirements (12.1); analog input requirements (12.4); test items 16–20. The protocol version stays 1. `OVERVOLT` uses a previously reserved bit, but the Pi must still learn its name and treat it as an error (section 9). |
 | 3 | 2026-12-02 | Target is the v1 board only (plain Pico 2); `MAG_EN` on GP18. Shunt value added: 5 mΩ, 3.22 mA per count (12.4). Defined what was left open: argument checks before state checks (2); `ERR,FAULT` text for a refused `SET`/`SETALL` (4); `CLEAR` in `OFF`/`ON` replies `OK`, and in `TRIPPED` is refused while a fault condition is present (4); when the watchdog and `DISCONNECT` apply (5). Added: no stdio, because the default UART is on GP0/GP1 (12); PIO duty limits (12.2); ADC sampling scheme (12.4); LED (12.5). First firmware written (`firmware/`, 0.1.0). Nothing changes for the Pi. |
+| 4 | 2026-12-02 | `MAG_EN` drives all 18 EN pins against their internal 200 kΩ pull-ups to 12 V. The pull-down must be about 470 Ω, and the GPIO is set to 12 mA drive (12.3). Nothing changes for the Pi. |
