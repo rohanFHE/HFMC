@@ -1,0 +1,31 @@
+; PWM for magnets 17 and 18 (GP16, GP17): docs/firmware_spec.md section 12.2.
+;
+; Runs at the system clock (divider 1). Each period is exactly 4096 cycles,
+; the same as the hardware PWM slices, so the phase relationship stays fixed.
+;
+; Each 32-bit word in the TX FIFO describes one period:
+;   bits 0-15   hcount: 0 = no high phase, else the pin is high for hcount+1 cycles
+;   bits 16-31  lcount: low-phase loop count
+; Period = 6 + lcount                        when hcount = 0
+;        = 7 + hcount + lcount               otherwise
+; outputs.c computes the words (high H cycles, 2 <= H <= 4090: hcount = H-1,
+; lcount = 4090-H). 0 and full-on are done with the GPIO output override, not here.
+;
+; If the FIFO is empty, "pull noblock" reloads the previous word from X, so the
+; last value repeats every period until a new one is pushed.
+
+.program hfmc_pwm
+.side_set 1 opt
+
+.wrap_target
+    pull noblock                ; new word, or X (previous word) if the FIFO is empty
+    mov x, osr                  ; keep it for the next period
+    out y, 16                   ; y = hcount
+    jmp !y low_start            ; no high phase
+high:
+    jmp y-- high        side 1  ; pin high for hcount+1 cycles
+low_start:
+    out y, 16           side 0  ; y = lcount, pin low
+low:
+    jmp y-- low                 ; lcount+1 cycles
+.wrap

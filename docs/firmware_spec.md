@@ -13,7 +13,8 @@ numbering must also be reflected in motorTester's driver and documentation.
 Section 12 holds the board-specific firmware requirements from the v0
 design review (2026-12-02).
 
-Status: draft, revision 2, 2026-12-02.
+Status: draft, revision 3, 2026-12-02. Implemented by `firmware/`
+(version 0.1.0, not yet tested on hardware).
 
 ---
 
@@ -105,6 +106,9 @@ for (const char *p = body; *p; p++) cs ^= (uint8_t)*p;
 A line that fails any of these checks changes no output. Only a valid frame
 feeds the watchdog (section 5).
 
+The checks run in the order of the table. A command's arguments are checked
+(`ERR,ARGS`, `ERR,RANGE`) before the state is (`ERR,TRIPPED`, `ERR,FAULT`).
+
 ## 3. Exchange rules
 
 - The Pi sends one command and waits for its reply before sending the next.
@@ -144,7 +148,10 @@ Pi:          $SET,7,2048*7B
 Controller:  $OK*04
 ```
 
-Refused with `ERR,TRIPPED` or `ERR,FAULT` in those states (section 6).
+Refused with `ERR,TRIPPED,send CLEAR first` or `ERR,FAULT,<names> send
+CLEAR first` in those states (section 6). `<names>` lists the latched fault
+bits that caused `FAULT`, separated by spaces (for example
+`ERR,FAULT,UNDERVOLT send CLEAR first`). `SETALL` is refused the same way.
 
 ### `SETALL,<pwm1>,...,<pwm18>`: set all 18 magnets at once
 
@@ -244,7 +251,14 @@ Controller:  $ERR,FAULT,UNDERVOLT supply 0.0 V*0D
 ```
 
 or still above the over-voltage reset level (`ERR,FAULT,OVERVOLT supply
-<V> V`).
+<V> V`), or while the current is still above the limit
+(`ERR,FAULT,OVERCURRENT current <A> A`). If several conditions are present,
+the first in that order is reported.
+
+- **In `OFF` or `ON`,** `CLEAR` does nothing and replies `OK`.
+- **In `TRIPPED`,** a present fault condition also refuses `CLEAR`. An
+  example is a supply between 50 and 52 V: it is too low to clear, but not
+  low enough to have tripped.
 
 ## 5. Watchdog
 
@@ -259,6 +273,16 @@ any of these happens:
 
 The Pi sends a command at least every 100 ms (a `PING` if nothing else), so a
 running rig never comes close to 250 ms.
+
+**When the watchdog runs.** It starts when the port is opened (DTR goes high)
+or when the first valid frame arrives, whichever comes first. It stops when
+the link is lost. So a controller that has never been connected stays in
+`OFF` and does not trip by itself. It trips once per silence: the next valid
+frame re-arms it.
+
+**`DISCONNECT`** trips only if the watchdog was running or the state is
+`ON`. Closing a port that was never used, or USB enumeration on its own,
+does not trip.
 
 The firmware should also use the RP2350's hardware watchdog, so that a
 firmware hang resets the chip, and a reset always starts with every output
@@ -475,8 +499,14 @@ Pi -> $CLEAR*59
 
 ## 12. Board-specific requirements (HFMC v0)
 
-Pin numbers refer to the Raspberry Pi Pico 2 module (RP2350A) on the v0
-board. Check them against the schematic for each board revision.
+The firmware targets the **v1 board** only; v0 will not be built. Pin
+numbers refer to the Raspberry Pi Pico 2 module (plain Pico 2, RP2350A, Arm
+cores). The magnet pins are unchanged from v0, and v1 adds `MAG_EN`. Check
+the pins against the v1 schematic when it is done.
+
+**No stdio.** The Pico SDK's default UART is on GP0/GP1, which drive magnets
+10 and 9. The firmware must not enable stdio on the UART or on USB (it has its
+own CDC port).
 
 ### 12.1 PWM outputs
 
@@ -529,6 +559,13 @@ copy magnet 10 and magnet 18 copy magnet 9. So:
   (their GPIO function is PIO, not PWM).
 - Same period (36.62 kHz, 4096 steps) and the same 0–4095 meaning as the
   hardware channels, including 0 = always low and 4095 = always high.
+- **How the firmware does it:** each period is exactly 4096 system-clock
+  cycles, like the hardware channels.
+  - Values 1–4094 run through the PIO program. Its fixed overhead limits the
+    high time to 2–4090 cycles: a value of 1 gives 2 cycles, and 4091–4094
+    give 4090 cycles. That is an error of at most 0.1 % of the period.
+  - Values 0 and 4095 use the GPIO output override (always low, always
+    high), so they are exact.
 - A new value is loaded at a period boundary (no partial periods). It takes
   effect in the same period as the hardware channels for `SETALL`
   (section 4).
@@ -547,7 +584,7 @@ pull-down.
 
 | Signal | GPIO | Pico pin |
 |---|---|---|
-| `MAG_EN` | GP18 (proposed, not yet on the schematic) | 24 |
+| `MAG_EN` | GP18 (v1) | 24 |
 
 - `MAG_EN` is low (drivers disabled, all gates low) in `OFF`, `TRIPPED` and
   `FAULT`, and from power-on and reset until the firmware enters `ON`.
@@ -561,23 +598,28 @@ pull-down.
 | Signal | GPIO | Pico pin | Circuit |
 |---|---|---|---|
 | Supply (HV) voltage | GP28 (ADC2) | 34 | Divider 100 kΩ / 3.3 kΩ (R37/R38) with 100 nF (C75): 72 V → 2.30 V. Full scale (3.3 V) ≈ 103 V. |
-| Total current | GP27 (ADC1) | 32 | Low-side shunt (U13) → INA180A2 (gain 50) → 1 kΩ / 1 µF (R39/C76). Current = V_ADC / (50 × R_shunt). |
+| Total current | GP27 (ADC1) | 32 | Low-side shunt U13 (RL1632T4F-R005-FNH, 5 mΩ ±1 %) → INA180A2 (gain 50) → 1 kΩ / 1 µF (R39/C76). Current = V_ADC / (50 × 5 mΩ): 3.22 mA per ADC count. 6 A gives 1.5 V; full scale is 13.2 A. |
 
 - The ADC reference is the Pico's 3.3 V rail. Calibrate both channels at
   test (item 15) and store the calibration constants in the firmware.
 - The supply ADC must be sampled often enough for the 0.5 ms `OVERVOLT`
-  averaging (at least 4 readings in 0.5 ms, so at least 8 kHz). The
-  RP2350 ADC's round-robin mode at 500 kS/s total is far above this.
+  averaging: at least 4 readings in 0.5 ms, so at least 8 kHz. The firmware
+  samples current and supply alternately at 20 kS/s in total, which is
+  10 kS/s each.
+  - 5 readings make the 0.5 ms average, and 50 make the 5 ms averages.
+  - The limits are checked after every pair of readings.
 - The current filter (1 kΩ / 1 µF, 160 Hz) averages the PWM current pulses.
   Its 1 ms time constant is acceptable for the 5 ms over-current averaging.
 - The v1 layout moves U14 next to the shunt and the HV divider next to the
   Pico. Neither changes the firmware, but update this table if any resistor
   values change.
 
-### 12.5 Unused pins
+### 12.5 Other pins
 
-Free on v0: GP19–GP22 and GP26 (ADC0). Keep GP26 free for a future analog
-input (for example a temperature sensor for `OVERTEMP`).
+- **GP25:** the Pico 2's LED. It is steady in `ON`, blinks briefly once a
+  second in `OFF`, and flashes at 4 Hz in `TRIPPED` and `FAULT`.
+- **Free:** GP19–GP22 and GP26 (ADC0). Keep GP26 free for a future analog
+  input, for example a temperature sensor for `OVERTEMP`.
 
 ## 13. Change log
 
@@ -585,3 +627,4 @@ input (for example a temperature sensor for `OVERTEMP`).
 |---|---|---|
 | 1 | 2026-12-01 | Draft written in motorTester (`docs/magnet_controller_protocol.md`, branch `control-software`, 6d53ccd). |
 | 2 | 2026-12-02 | Copied into HFMC as the master firmware spec. Added: magnets 17 and 18 on PIO (12.2); `OVERVOLT` fault, bit 5 (0x20), trip above 80.0 V averaged over 0.5 ms, clear at or below 75.0 V (sections 7, 8, 9); `MAG_EN` gate-driver enable (5, 6, 12.3); pin map, PWM frequency, full-on and phase-stagger requirements (12.1); analog input requirements (12.4); test items 16–20. The protocol version stays 1. `OVERVOLT` uses a previously reserved bit, but the Pi must still learn its name and treat it as an error (section 9). |
+| 3 | 2026-12-02 | Target is the v1 board only (plain Pico 2); `MAG_EN` on GP18. Shunt value added: 5 mΩ, 3.22 mA per count (12.4). Defined what was left open: argument checks before state checks (2); `ERR,FAULT` text for a refused `SET`/`SETALL` (4); `CLEAR` in `OFF`/`ON` replies `OK`, and in `TRIPPED` is refused while a fault condition is present (4); when the watchdog and `DISCONNECT` apply (5). Added: no stdio, because the default UART is on GP0/GP1 (12); PIO duty limits (12.2); ADC sampling scheme (12.4); LED (12.5). First firmware written (`firmware/`, 0.1.0). Nothing changes for the Pi. |

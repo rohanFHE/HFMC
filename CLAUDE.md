@@ -10,10 +10,11 @@ rig software controls it over USB.
 | Path | What it is |
 |---|---|
 | `docs/firmware_spec.md` | **Master firmware specification**: USB protocol, states, faults, limits, pin map, test checklist and change log |
+| `firmware/` | RP2350 firmware: C, Pico SDK 2.3.1, TinyUSB. See `firmware/README.md`. Targets the **v1 board only**. |
 | `v0 schematic.png` | v0 schematic (PNG export only) |
 | `v0 top layer.png`, `v0 inner1.png`, `v0 inner2.png`, `v0 bottom.png` | v0 PCB layer exports (4-layer board) |
 
-The repo holds no firmware code yet and no CAD source files, only PNG exports.
+The repo holds no CAD source files, only PNG exports.
 Pin numbers and values come from the schematic image; if a detail can't be
 read from it, ask rather than guess.
 
@@ -55,7 +56,8 @@ read from it, ask rather than guess.
   - Power entry: CN1 → F19 fuse → HV rail.
   - Protection and storage: TVS 5.0SMDJ85A, bulk capacitor U11
     (UCY2C471MHD, 470 µF 160 V).
-  - Current sensing: a low-side shunt U13 in the return.
+  - Current sensing: a low-side shunt U13 in the return,
+    RL1632T4F-R005-FNH (5 mΩ ±1 %).
   - Gate-drive supply: U12 (TMR 10-7212WIR, 40–160 V in, 12 V out) makes 12 V
     for the gate drivers. It is fitted on a TMR 6-2411 footprint; the
     pin-outs match.
@@ -79,7 +81,7 @@ read from it, ask rather than guess.
   - Magnets 17 and 18 (GP16/17) **must use PIO**, because on the RP2350A they
     share PWM slice 0 with GP0/1.
   - HV sense is on GP28; current sense is on GP27, via an INA180A2.
-  - `MAG_EN` on GP18 (proposed) enables all gate drivers.
+  - `MAG_EN` on GP18 (v1) enables all gate drivers.
 - **Layout:** design-rule clearance is 30 mil, and the outer layers are
   2 oz copper.
 
@@ -112,5 +114,18 @@ read from it, ask rather than guess.
 - Windows 11, PowerShell 5.1: no `&&`, and use here-strings for multi-line
   arguments.
 - If `git` isn't found, prepend `C:\Program Files\Git\cmd` to `$env:Path`.
+- **Firmware toolchain:** installed on 2026-12-02 with winget and
+  downloads, not with VS Code.
+  - Pico SDK, picotool and pioasm are in `C:\Users\rohan.jhunjhunwala\pico`.
+    `PICO_SDK_PATH`, `picotool_DIR` and `pioasm_DIR` are set as user
+    environment variables.
+  - CMake, Ninja and Arm GCC 12.2 are on the PATH of new shells. In an older
+    shell, prepend:
+    - `C:\Program Files\CMake\bin`
+    - `C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi\12.2 mpacbti-rel1\bin`
+    - the Ninja folder under `%LOCALAPPDATA%\Microsoft\WinGet\Packages`
+  - Build from `firmware/`: `cmake -S . -B build -G Ninja`, then
+    `cmake --build build`.
+- **v0 will never be built.** Only v1 matters.
 - The repo pushes to `https://github.com/rohanFHE/HFMC` (public), branch
   `main`.
